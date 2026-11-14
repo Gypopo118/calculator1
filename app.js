@@ -25,7 +25,9 @@
 
   const historyPanel = document.getElementById('history-panel');
   const historyList = document.getElementById('history-list');
+  const historyEmpty = document.getElementById('history-empty');
   const historyHeader = document.getElementById('history-panel-header');
+  const historyClear = document.getElementById('history-clear');
   const historyClose = document.getElementById('history-close');
 
   const menuOverlay = document.getElementById('menu-overlay');
@@ -473,6 +475,7 @@
 
   function renderHistoryList() {
     historyPanel.classList.toggle('empty', history.length === 0);
+    historyClear.disabled = history.length === 0;
     historyList.innerHTML = '';
     for (let idx = history.length - 1; idx >= 0; idx--) {
       const item = history[idx];
@@ -498,9 +501,10 @@
   });
 
   // ---------------- History panel open/close ----------------
-  // Opening pushes a history entry so the system Back button/gesture
-  // closes the panel instead of leaving the app. Closing via UI goes
-  // back() to keep the stack balanced (the popstate handler then no-ops).
+  // In a browser, opening pushes a history entry so the system Back
+  // button/gesture closes the panel. In the Android shell the hardware back
+  // is intercepted by the App plugin (see below), while closeHistory's
+  // back() call keeps the WebView history balanced there as well.
   let historyPushed = false;
   function openHistory() {
     renderHistoryList();
@@ -529,6 +533,44 @@
     historyPanel.setAttribute('aria-hidden', 'true');
   });
   historyClose.addEventListener('click', closeHistory);
+
+  function clearHistory() {
+    if (history.length === 0) return;
+    history = [];
+    saveHistory();
+    // Re-render first so the panel shows its empty state while it slides
+    // away, then close it — clearing is always followed by hiding history.
+    renderHistoryList();
+    closeHistory();
+  }
+  historyClear.addEventListener('click', clearHistory);
+
+  // ---------------- System back in the Android shell ----------------
+  // The hardware/gesture Back is handled natively by the App plugin's
+  // OnBackPressedCallback, not by WebView history. The plugin's JS proxy is
+  // not bundled here, so talk to the Capacitor native bridge directly.
+  // Back closes an open history panel; a press with the panel already closed
+  // backgrounds the app (minimizeApp) instead of leaving the panel dangling
+  // when the activity is restored.
+  const nativeBridge = window.Capacitor;
+  const hasNativeBridge = !!nativeBridge &&
+    typeof nativeBridge.isNativePlatform === 'function' &&
+    nativeBridge.isNativePlatform() &&
+    typeof nativeBridge.nativeCallback === 'function' &&
+    typeof nativeBridge.nativePromise === 'function';
+
+  function handleNativeBack() {
+    if (historyPanel.classList.contains('open')) {
+      closeContextMenu();
+      closeHistory();
+      return;
+    }
+    nativeBridge.nativePromise('App', 'minimizeApp', {}).catch(() => {});
+  }
+
+  if (hasNativeBridge) {
+    nativeBridge.nativeCallback('App', 'addListener', { eventName: 'backButton' }, handleNativeBack);
+  }
 
   // ---------------- Context menu ----------------
   function openContextMenu() {
@@ -603,14 +645,20 @@
   displayWrap.addEventListener('touchend', endPull);
   displayWrap.addEventListener('touchcancel', endPull);
 
-  // ---------------- Gesture: swipe up on history header to close ----------------
+  // ---------------- Gesture: swipe up to close history ----------------
+  // Shared by the header, the scrollable list (only when it is at the very
+  // top) and the empty state, so a panel with no saved calculations can be
+  // dismissed with the same upward swipe as a filled one.
   let closeStartY = null, closePulling = false, closeDist = 0;
-  historyHeader.addEventListener('touchstart', (e) => {
+
+  function startClosePull(e) {
+    if (e.touches.length !== 1) return;
     closeStartY = e.touches[0].clientY;
     closePulling = false;
-  }, { passive: true });
-  historyHeader.addEventListener('touchmove', (e) => {
-    if (closeStartY === null) return;
+  }
+  function moveClosePull(e, requireListTop) {
+    if (closeStartY === null || e.touches.length !== 1) return;
+    if (requireListTop && historyList.scrollTop > 0) { closeStartY = null; return; }
     const dy = e.touches[0].clientY - closeStartY;
     if (dy < -6) {
       closePulling = true;
@@ -619,7 +667,7 @@
       historyPanel.classList.add('dragging');
       historyPanel.style.transform = `translateY(${-closeDist}px)`;
     }
-  }, { passive: false });
+  }
   function endClosePull() {
     if (closePulling) {
       historyPanel.classList.remove('dragging');
@@ -630,31 +678,18 @@
     closePulling = false;
     closeDist = 0;
   }
-  historyHeader.addEventListener('touchend', endClosePull);
-  historyHeader.addEventListener('touchcancel', endClosePull);
 
-  // ---------------- Gesture: swipe up on the open history list to close ----
-  // Same drag-to-close as the header, but only when the list is already at
-  // the very top — otherwise the gesture scrolls the list natively.
-  historyList.addEventListener('touchstart', (e) => {
-    if (e.touches.length !== 1) return;
-    closeStartY = e.touches[0].clientY;
-    closePulling = false;
-  }, { passive: true });
-  historyList.addEventListener('touchmove', (e) => {
-    if (closeStartY === null) return;
-    if (historyList.scrollTop > 0) { closeStartY = null; return; }
-    const dy = e.touches[0].clientY - closeStartY;
-    if (dy < -6) {
-      closePulling = true;
-      e.preventDefault();
-      closeDist = Math.min(-dy, window.innerHeight);
-      historyPanel.classList.add('dragging');
-      historyPanel.style.transform = `translateY(${-closeDist}px)`;
-    }
-  }, { passive: false });
-  historyList.addEventListener('touchend', endClosePull);
-  historyList.addEventListener('touchcancel', endClosePull);
+  function bindCloseSwipe(el, requireListTop) {
+    el.addEventListener('touchstart', startClosePull, { passive: true });
+    el.addEventListener('touchmove', (e) => moveClosePull(e, requireListTop), { passive: false });
+    el.addEventListener('touchend', endClosePull);
+    el.addEventListener('touchcancel', endClosePull);
+  }
+
+  bindCloseSwipe(historyHeader, false);
+  // The list must stay scrollable: only start the close drag from its top.
+  bindCloseSwipe(historyList, true);
+  bindCloseSwipe(historyEmpty, false);
 
   // ---------------- Keyboard support (for desktop/testing) ----------------
   window.addEventListener('keydown', (e) => {

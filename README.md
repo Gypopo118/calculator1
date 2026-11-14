@@ -19,8 +19,11 @@ PWA-файлы (`index.html`, `app.js`, `style.css`, `manifest.json`, `service-w
    из `icons/icon512.png` (та же иконка, что в `manifest.json`, через `@capacitor/assets`).
 3. `npm run android:permissions` — добавляет `android.permission.VIBRATE` в сгенерированный
    манифест (без него WebView игнорирует короткий виброотклик на нажатия клавиш).
-4. `npx cap sync android` — веб-ассеты кладутся в Android-проект.
-5. `./gradlew assembleDebug` — собирается `app-debug.apk`.
+4. `@capacitor/app` подключается как нативный плагин: его `OnBackPressedCallback` перехватывает
+   системную кнопку/жест «Назад» — сначала закрывает открытую панель истории, а при уже
+   закрытой панели сворачивает приложение.
+5. `npx cap sync android` — веб-ассеты кладутся в Android-проект.
+6. `./gradlew assembleDebug` — собирается `app-debug.apk`.
 
 Всё это делает workflow `.github/workflows/android-apk.yml` на каждый пуш в `main`.
 Папки `www/`, `android/`, `node_modules/` генерируются в CI и в репозиторий не коммитятся.

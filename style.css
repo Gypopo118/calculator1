@@ -309,6 +309,7 @@ body{
 #history-panel.dragging{ transition: none; }
 
 #history-panel-header{
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -330,6 +331,31 @@ body{
   justify-content: center;
 }
 #history-close:active{ background: var(--graphite-active); }
+
+/* Clear-history pill, centered between the title and the close button.
+   It is disabled (muted, not interactive) while there is nothing to clear. */
+#history-clear{
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  border: none;
+  border-radius: 999px;
+  background: var(--graphite);
+  color: var(--white);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.2;
+  padding: 8px 14px;
+  white-space: nowrap;
+  transition: background-color .12s ease, color .12s ease;
+}
+#history-clear:not(:disabled):active{ background: var(--graphite-active); }
+#history-clear:disabled{
+  background: rgba(255,255,255,0.06);
+  color: var(--muted);
+}
 
 #history-list{
   flex: 1;
@@ -362,6 +388,10 @@ body{
 
 #history-empty{
   display: none;
+  /* Fill the whole body of the panel in the empty state so an upward swipe
+     anywhere below the header is picked up by the close gesture. */
+  flex: 1 1 auto;
+  min-height: 0;
   text-align: center;
   color: var(--muted);
   font-size: 15px;
@@ -425,4 +455,11 @@ body{
 
 @media (max-width: 360px){
   #expr-line{ font-size: 44px; }
+  /* On narrow screens the centered pill gets too close to the title;
+     anchor it between the title and the close button instead. */
+  #history-clear{
+    left: auto;
+    right: calc(var(--pad-x) + 44px);
+    transform: translateY(-50%);
+  }
 }
