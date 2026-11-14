@@ -42,12 +42,14 @@
   // Numbers (integer + fraction, e.g. "66,99") must wrap as a whole:
   // break opportunities go only AFTER operators/parens, never inside digits.
   // A leading/unary minus stays glued to its number. The decimal comma is
-  // never a break point.
+  // never a break point. Parentheses are wrapped in a span so they can be
+  // rendered as rounded SVG strokes (see .paren-glyph in style.css); the real
+  // character stays inside, keeping text offsets intact for caret placement.
   function withBreaks(s) {
     return s
-      .replace(/\(/g, '(<wbr>')
-      .replace(/([0-9)])([+×÷−])/g, '$1$2<wbr>')
-      .replace(/\)/g, ')<wbr>');
+      .replace(/\(/g, '<span class="paren-glyph pg-open">(</span><wbr>')
+      .replace(/([0-9)%])([+×÷−])/g, '$1$2<wbr>')
+      .replace(/\)/g, '<span class="paren-glyph pg-close">)</span><wbr>');
   }
 
   function render() {
@@ -92,7 +94,7 @@
   }
 
   function updatePreview() {
-    const hasOp = /[+\-−×÷(]/.test(expr);
+    const hasOp = /[+\-−×÷%(]/.test(expr);
     if (!hasOp) {
       previewLine.textContent = '';
       return;
@@ -125,44 +127,60 @@
     let i = 0;
     const peek = () => str[i];
 
+    // Every parser returns { v, pct }. pct marks a bare percentage that has
+    // not been combined with another value yet ("10%" -> 0.1). '+'/'-' use
+    // that flag to take the percentage of the running value (200 + 10% ->
+    // 220), while '×'/'÷' use the plain fraction (200 × 10% -> 20).
     function parseExpr() {
-      let v = parseTerm();
+      let left = parseTerm();
       while (true) {
         const c = peek();
         if (c === '+' || c === '-') {
           i++;
-          v = c === '+' ? v + parseTerm() : v - parseTerm();
+          const right = parseTerm();
+          const rhs = right.pct ? left.v * right.v : right.v;
+          left = { v: c === '+' ? left.v + rhs : left.v - rhs, pct: false };
         } else break;
       }
-      return v;
+      return left;
     }
     function parseTerm() {
-      let v = parseFactor();
+      let left = parseFactor();
       while (true) {
         const c = peek();
         if (c === '*' || c === '/') {
           i++;
-          const rhs = parseFactor();
+          const right = parseFactor();
           if (c === '/') {
-            if (rhs === 0) throw new Error('div0');
-            v = v / rhs;
-          } else v = v * rhs;
+            if (right.v === 0) throw new Error('div0');
+            left = { v: left.v / right.v, pct: false };
+          } else left = { v: left.v * right.v, pct: false };
         } else break;
       }
-      return v;
+      return left;
     }
     function parseFactor() {
       const c = peek();
       if (c === '+') { i++; return parseFactor(); }
-      if (c === '-') { i++; return -parseFactor(); }
+      if (c === '-') {
+        i++;
+        const f = parseFactor();
+        return { v: -f.v, pct: f.pct };
+      }
       if (c === '(') {
         i++;
         const v = parseExpr();
         if (peek() !== ')') throw new Error('paren');
         i++;
-        return v;
+        // Keep pct through parentheses so 200 + (10%) behaves like 200 + 10%.
+        return parsePercentSuffix(v);
       }
       return parseNumber();
+    }
+    function parsePercentSuffix(node) {
+      if (peek() !== '%') return node;
+      i++;
+      return { v: node.v / 100, pct: true };
     }
     function parseNumber() {
       const start = i;
@@ -170,14 +188,14 @@
       if (i === start) throw new Error('expected number');
       const numStr = str.slice(start, i);
       if ((numStr.match(/\./g) || []).length > 1) throw new Error('bad number');
-      return parseFloat(numStr);
+      return parsePercentSuffix({ v: parseFloat(numStr), pct: false });
     }
 
     if (!str) throw new Error('empty');
     const result = parseExpr();
     if (i !== str.length) throw new Error('trailing chars');
-    if (!isFinite(result)) throw new Error('not finite');
-    return result;
+    if (!isFinite(result.v)) throw new Error('not finite');
+    return result.v;
   }
 
   function forgive(str) {
@@ -255,8 +273,18 @@
     const after = expr.slice(cursorPos);
     const lastChar = before.slice(-1);
 
+    if (key === '%') {
+      // Postfix operator: valid only right after a number or a closing
+      // bracket. The evaluation context (additive vs multiplicative) is
+      // resolved by the math engine.
+      if (!lastChar || !/[0-9)]/.test(lastChar)) return;
+      setExpr(before + '%' + after, cursorPos + 1);
+      return;
+    }
+
     if (key === ',') {
-      const seg = before.split(/[+\-−×÷()]/).pop();
+      if (lastChar === '%') return;
+      const seg = before.split(/[+\-−×÷()%]/).pop();
       if (seg.includes(',')) return;
       const ins = seg === '' ? '0,' : ',';
       setExpr(before + ins + after, cursorPos + ins.length);
@@ -264,13 +292,13 @@
     }
 
     if (/[0-9]/.test(key)) {
-      const ins = lastChar === ')' ? '×' + key : key;
+      const ins = (lastChar === ')' || lastChar === '%') ? '×' + key : key;
       setExpr(before + ins + after, cursorPos + ins.length);
       return;
     }
 
     if (key === '(') {
-      const ins = (lastChar && /[0-9,)]/.test(lastChar)) ? '×(' : '(';
+      const ins = (lastChar && /[0-9,)%]/.test(lastChar)) ? '×(' : '(';
       setExpr(before + ins + after, cursorPos + ins.length);
       return;
     }
@@ -637,7 +665,7 @@
     const map = { '*': '×', '/': '÷', '-': '−', '.': ',' };
     if (/[0-9]/.test(e.key)) pressKey(e.key);
     else if (map[e.key]) pressKey(map[e.key]);
-    else if (['+', '(', ')', ','].includes(e.key)) pressKey(e.key);
+    else if (['+', '(', ')', ',', '%'].includes(e.key)) pressKey(e.key);
     else if (e.key === 'Enter' || e.key === '=') pressKey('=');
     else if (e.key === 'Backspace') pressKey('back');
     else if (e.key === 'Escape') pressKey('clear');

@@ -1,7 +1,19 @@
 @font-face {
   font-family: 'Space Grotesk';
+  src: url('assets/fonts/SpaceGrotesk-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Space Grotesk';
   src: url('assets/fonts/SpaceGrotesk-Medium.woff2') format('woff2');
   font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Space Grotesk';
+  src: url('assets/fonts/SpaceGrotesk-SemiBold.woff2') format('woff2');
+  font-weight: 600;
   font-display: swap;
 }
 @font-face {
@@ -21,6 +33,8 @@
   --red-active: #e6564f;
   --green: #2fae60;
   --green-active: #38c470;
+  --slate-blue: #355f7a;
+  --slate-blue-active: #3f7191;
   --white: #ffffff;
   --muted: rgba(255,255,255,0.42);
   --muted-strong: rgba(255,255,255,0.62);
@@ -86,7 +100,7 @@ body{
 #display::-webkit-scrollbar{ display:none; }
 
 #expr-line{
-  font-weight: 700;
+  font-weight: 500;
   font-size: 56px;
   line-height: 1.16;
   letter-spacing: -0.01em;
@@ -131,6 +145,39 @@ body{
   text-overflow: ellipsis;
 }
 
+/* Parentheses are drawn as inline SVG masks instead of font glyphs: the
+   bundled font's parens have cut-off, angled terminals and descend below the
+   baseline (to -240/1000 em). The masked strokes have round caps, span
+   exactly the cap height of the digits and match the Medium stem weight.
+   The real character stays in the text node (transparent) so caret/click
+   positioning keeps working unchanged. `overflow: hidden` makes the bottom
+   edge the baseline of the inline-block, so the arc ends sit on the baseline
+   instead of hanging below it. */
+.paren-glyph{
+  display: inline-block;
+  width: .30em;
+  height: .70em;
+  overflow: hidden;
+  vertical-align: baseline;
+  line-height: 0;
+  -webkit-text-fill-color: transparent;
+  background-color: currentColor;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+}
+.pg-open{
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 70'%3E%3Cpath d='M21 5.5C13.5 16 9 26.5 9 35C9 43.5 13.5 54 21 64.5' fill='none' stroke='black' stroke-width='9' stroke-linecap='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 70'%3E%3Cpath d='M21 5.5C13.5 16 9 26.5 9 35C9 43.5 13.5 54 21 64.5' fill='none' stroke='black' stroke-width='9' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+.pg-close{
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 70'%3E%3Cpath d='M9 5.5C16.5 16 21 26.5 21 35C21 43.5 16.5 54 9 64.5' fill='none' stroke='black' stroke-width='9' stroke-linecap='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 70'%3E%3Cpath d='M9 5.5C16.5 16 21 26.5 21 35C21 43.5 16.5 54 9 64.5' fill='none' stroke='black' stroke-width='9' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+
 #expr-line.error{ animation: shake .32s ease; }
 #expr-line.error #expr-before,
 #expr-line.error #expr-after{ color: var(--red); }
@@ -161,8 +208,10 @@ body{
   border-radius: 999px;
   color: var(--white);
   font-family: inherit;
-  font-weight: 500;
-  font-size: clamp(26px, 7vw, 38px);
+  /* Glyph sizes are +50% vs. the previous layout; weights below are one
+     step lighter (400/500/600 instead of 500/600/700). */
+  font-weight: 400;
+  font-size: clamp(39px, 10.5vw, 57px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -178,20 +227,24 @@ body{
 .key-graphite{ background: var(--graphite); }
 .key-graphite:active{ background: var(--graphite-active); }
 
-.key-coffee{ background: var(--coffee); font-weight: 600; font-size: clamp(32px, 9vw, 46px); }
+.key-coffee{ background: var(--coffee); font-weight: 500; font-size: clamp(48px, 13.5vw, 69px); }
 .key-coffee:active{ background: var(--coffee-active); }
 
-.key-red{ background: var(--red); font-weight: 600; }
+.key-red{ background: var(--red); font-weight: 500; }
 .key-red:active{ background: var(--red-active); }
 
-.key-green{ background: var(--green); font-weight: 700; }
+.key-green{ background: var(--green); font-weight: 600; }
 .key-green:active{ background: var(--green-active); }
 
-/* '=' spans the two cells freed by the shifted operator column —
-   a wide green pill (border-radius stays 999px). */
+/* Percent: a muted deep slate-blue that sits between the graphite digits
+   and the green equals key without competing with the coffee operators. */
+.key-blue{ background: var(--slate-blue); font-weight: 500; font-size: clamp(48px, 13.5vw, 69px); }
+.key-blue:active{ background: var(--slate-blue-active); }
+
+/* '=' is a regular 1x1 key in the bottom-right corner now. Its glyph keeps
+   the same +50% scale it had as the wide pill. */
 #keypad .key-eq{
-  grid-column: span 2;
-  font-size: clamp(32px, 8.6vw, 44px);
+  font-size: clamp(48px, 12.9vw, 66px);
 }
 
 /* Merged brackets key: two symmetric SVG arcs; tap = '(', hold = ')'.
