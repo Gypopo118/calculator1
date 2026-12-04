@@ -352,12 +352,88 @@
     }
   }
 
+  // ---------------- Keypad taps (micro-swipe tolerant) ----------------
+  // A fingertip usually rolls a few pixels during a tap. When the browser
+  // reads that as the start of a pan/scroll it can swallow the click, so a
+  // digit silently disappears. Instead, decide on pointerup ourselves and
+  // allow a small slop radius. Synthetic clicks that follow a handled
+  // pointerup are ignored, while keyboard activation (click detail 0) works.
+  const KEY_TAP_SLOP_SQ = 18 * 18;
+  let tapPointerId = null;
+  let tapKey = null;
+  let tapStartX = 0;
+  let tapStartY = 0;
+  let tapMoved = false;
+  let tapClickGuardUntil = 0;
+
+  function resetKeyTap() {
+    tapPointerId = null;
+    tapKey = null;
+    tapMoved = false;
+  }
+
+  keypad.addEventListener('pointerdown', (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    const btn = e.target.closest('.key');
+    // The merged brackets key drives its own tap/hold pointer logic.
+    if (!btn || btn.dataset.key === 'paren') return;
+    if (tapPointerId !== null) return; // one active tap; ignore extra fingers
+    tapPointerId = e.pointerId;
+    tapKey = btn;
+    tapStartX = e.clientX;
+    tapStartY = e.clientY;
+    tapMoved = false;
+    // A new interaction invalidates a click guard left by a lost click.
+    tapClickGuardUntil = 0;
+    // Keep receiving moves/up even if the fingertip leaves the key (and
+    // guarantee the state is reset rather than getting stuck).
+    try { btn.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+  });
+
+  keypad.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== tapPointerId) return;
+    const dx = e.clientX - tapStartX;
+    const dy = e.clientY - tapStartY;
+    if (dx * dx + dy * dy > KEY_TAP_SLOP_SQ) tapMoved = true;
+  });
+
+  keypad.addEventListener('pointerup', (e) => {
+    if (e.pointerId !== tapPointerId) return;
+    const btn = tapKey;
+    const moved = tapMoved;
+    resetKeyTap();
+    // The browser may still synthesize a click for this gesture (even when
+    // the movement was over the slop and we ignored it). Block that click
+    // for every pointer sequence; keyboard clicks have detail 0 and stay.
+    tapClickGuardUntil = performance.now() + 1000;
+    if (!btn || moved) return;
+    keyTick();
+    pressKey(btn.dataset.key);
+  });
+
+  function cancelKeyTap(e) {
+    if (e.pointerId === undefined || e.pointerId === tapPointerId) resetKeyTap();
+  }
+  keypad.addEventListener('pointercancel', cancelKeyTap);
+  keypad.addEventListener('lostpointercapture', cancelKeyTap);
+  // Safety net for a pointer released outside the keypad/window, so a lost
+  // tap can never leave the pad stuck waiting for pointerup.
+  window.addEventListener('pointerup', cancelKeyTap);
+  window.addEventListener('pointercancel', cancelKeyTap);
+  window.addEventListener('blur', resetKeyTap);
+
   keypad.addEventListener('click', (e) => {
     const btn = e.target.closest('.key');
     if (!btn) return;
     // The merged brackets key is driven entirely by pointer events
     // (tap -> '(', hold -> ')'), so the generic handler must skip it.
     if (btn.dataset.key === 'paren') return;
+    // Ignore the synthetic pointer click that follows a pointerup we
+    // already processed (or intentionally ignored after a big move).
+    if (e.detail > 0 && performance.now() < tapClickGuardUntil) {
+      tapClickGuardUntil = 0;
+      return;
+    }
     keyTick();
     pressKey(btn.dataset.key);
   });

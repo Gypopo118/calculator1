@@ -225,7 +225,9 @@ body{
   justify-content: center;
   transition: transform .08s ease, filter .08s ease, background-color .08s ease;
   -webkit-tap-highlight-color: transparent;
-  touch-action: manipulation;
+  /* A few pixels of fingertip roll must not start a pan/scroll gesture
+     and cancel the press; the tap itself is resolved in app.js. */
+  touch-action: none;
 }
 .key:active{
   transform: scale(0.92);
