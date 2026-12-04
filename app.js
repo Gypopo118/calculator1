@@ -34,6 +34,15 @@
   const contextMenu = document.getElementById('context-menu');
   const contextMenuExpr = document.getElementById('context-menu-expr');
 
+  // Capacitor's native runtime is injected only in the Android shell; the
+  // browser PWA falls back to web APIs.
+  const nativeBridge = window.Capacitor;
+  const hasNativeBridge = !!nativeBridge &&
+    typeof nativeBridge.isNativePlatform === 'function' &&
+    nativeBridge.isNativePlatform() &&
+    typeof nativeBridge.nativeCallback === 'function' &&
+    typeof nativeBridge.nativePromise === 'function';
+
   // ---------------- Rendering ----------------
   function setExpr(newExpr, newCursor) {
     expr = newExpr;
@@ -242,14 +251,19 @@
   }
 
   // ---------------- Key handling ----------------
-  // Very short haptic tick on every key press: 10 ms, the same length Chrome
-  // uses for its own UI ticks. navigator.vibrate() is a no-op on desktop,
-  // and in the APK it needs android.permission.VIBRATE — the CI build adds
-  // it to the generated manifest (scripts/patch-android-manifest.js).
-  // Longer distinct patterns stay: 30 ms on error, 20 ms on brackets hold.
+  // Haptic tick on every key press. In the Android shell the native Haptics
+  // plugin's short LIGHT impact is used: the system haptics stack produces
+  // a crisper, less motor-heavy tick than a one-shot vibration. Browsers
+  // fall back to navigator.vibrate(10) (a no-op on desktop; in the APK the
+  // CI build adds android.permission.VIBRATE for this fallback).
   const KEY_TICK_MS = 10;
 
   function keyTick() {
+    if (hasNativeBridge) {
+      nativeBridge.nativePromise('Haptics', 'impact', { style: 'LIGHT' })
+        .catch(() => { if (navigator.vibrate) navigator.vibrate(KEY_TICK_MS); });
+      return;
+    }
     if (navigator.vibrate) navigator.vibrate(KEY_TICK_MS);
   }
 
@@ -352,75 +366,50 @@
     }
   }
 
-  // ---------------- Keypad taps (micro-swipe tolerant) ----------------
-  // A fingertip usually rolls a few pixels during a tap. When the browser
-  // reads that as the start of a pan/scroll it can swallow the click, so a
-  // digit silently disappears. Instead, decide on pointerup ourselves and
-  // allow a small slop radius. Synthetic clicks that follow a handled
-  // pointerup are ignored, while keyboard activation (click detail 0) works.
-  const KEY_TAP_SLOP_SQ = 18 * 18;
-  let tapPointerId = null;
-  let tapKey = null;
-  let tapStartX = 0;
-  let tapStartY = 0;
-  let tapMoved = false;
+  // ---------------- Keypad taps ----------------
+  // A key fires on the initial touch (pointerdown), like the stock Android
+  // calculator: the haptic tick and the symbol happen immediately, and
+  // sliding the finger afterwards never presses another key. Only a new
+  // touch after lifting counts again. This also removes missed taps caused
+  // by the browser treating tiny finger movement as a click-canceling pan.
+  let activeKeyPointer = null;
   let tapClickGuardUntil = 0;
 
-  function resetKeyTap() {
-    tapPointerId = null;
-    tapKey = null;
-    tapMoved = false;
+  function guardPointerClick() {
+    tapClickGuardUntil = performance.now() + 1000;
   }
 
   keypad.addEventListener('pointerdown', (e) => {
     if (e.button !== undefined && e.button !== 0) return;
+    // Any pointer gesture on the pad will also emit a click; the press is
+    // already handled here, so remember to ignore that synthetic click.
+    guardPointerClick();
     const btn = e.target.closest('.key');
     // The merged brackets key drives its own tap/hold pointer logic.
     if (!btn || btn.dataset.key === 'paren') return;
-    if (tapPointerId !== null) return; // one active tap; ignore extra fingers
-    tapPointerId = e.pointerId;
-    tapKey = btn;
-    tapStartX = e.clientX;
-    tapStartY = e.clientY;
-    tapMoved = false;
-    // A new interaction invalidates a click guard left by a lost click.
-    tapClickGuardUntil = 0;
-    // Keep receiving moves/up even if the fingertip leaves the key (and
-    // guarantee the state is reset rather than getting stuck).
+    if (activeKeyPointer !== null) return; // a finger is already down
+    activeKeyPointer = e.pointerId;
+    // Keep receiving the up event if the finger slides off the key.
     try { btn.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-  });
-
-  keypad.addEventListener('pointermove', (e) => {
-    if (e.pointerId !== tapPointerId) return;
-    const dx = e.clientX - tapStartX;
-    const dy = e.clientY - tapStartY;
-    if (dx * dx + dy * dy > KEY_TAP_SLOP_SQ) tapMoved = true;
-  });
-
-  keypad.addEventListener('pointerup', (e) => {
-    if (e.pointerId !== tapPointerId) return;
-    const btn = tapKey;
-    const moved = tapMoved;
-    resetKeyTap();
-    // The browser may still synthesize a click for this gesture (even when
-    // the movement was over the slop and we ignored it). Block that click
-    // for every pointer sequence; keyboard clicks have detail 0 and stay.
-    tapClickGuardUntil = performance.now() + 1000;
-    if (!btn || moved) return;
+    // Haptic first, then the digit: the tick should lead the visual update.
     keyTick();
     pressKey(btn.dataset.key);
   });
 
-  function cancelKeyTap(e) {
-    if (e.pointerId === undefined || e.pointerId === tapPointerId) resetKeyTap();
+  function endKeyPress(e) {
+    guardPointerClick();
+    if (e.pointerId === undefined || e.pointerId === activeKeyPointer) {
+      activeKeyPointer = null;
+    }
   }
-  keypad.addEventListener('pointercancel', cancelKeyTap);
-  keypad.addEventListener('lostpointercapture', cancelKeyTap);
-  // Safety net for a pointer released outside the keypad/window, so a lost
-  // tap can never leave the pad stuck waiting for pointerup.
-  window.addEventListener('pointerup', cancelKeyTap);
-  window.addEventListener('pointercancel', cancelKeyTap);
-  window.addEventListener('blur', resetKeyTap);
+  keypad.addEventListener('pointerup', endKeyPress);
+  keypad.addEventListener('pointercancel', endKeyPress);
+  keypad.addEventListener('lostpointercapture', endKeyPress);
+  // Safety net for a pointer released outside the keypad/window, so the
+  // pad can always accept the next touch.
+  window.addEventListener('pointerup', endKeyPress);
+  window.addEventListener('pointercancel', endKeyPress);
+  window.addEventListener('blur', () => { activeKeyPointer = null; });
 
   keypad.addEventListener('click', (e) => {
     const btn = e.target.closest('.key');
@@ -428,20 +417,17 @@
     // The merged brackets key is driven entirely by pointer events
     // (tap -> '(', hold -> ')'), so the generic handler must skip it.
     if (btn.dataset.key === 'paren') return;
-    // Ignore the synthetic pointer click that follows a pointerup we
-    // already processed (or intentionally ignored after a big move).
-    if (e.detail > 0 && performance.now() < tapClickGuardUntil) {
-      tapClickGuardUntil = 0;
-      return;
-    }
+    // Ignore the synthetic click that follows a pointer gesture. A click
+    // with detail 0 comes from the keyboard and is still processed.
+    if (e.detail > 0 && performance.now() < tapClickGuardUntil) return;
     keyTick();
     pressKey(btn.dataset.key);
   });
 
   // ---------------- Merged brackets key: tap '(' / hold ')' ----------------
-  // The key is not routed through the click handler above: pointer events
-  // decide between a short tap (inserts an opening bracket) and a hold of
-  // >= 420ms (inserts a closing bracket), with a vibration on the hold.
+  // The key is not routed through the generic tap handler above: pointer
+  // events decide between a short tap (inserts an opening bracket) and a
+  // hold of >= 420ms (inserts a closing bracket) with a haptic tick.
   const parenKey = keypad.querySelector('.key-paren');
   const PAREN_HOLD_MS = 420;
   let parenHoldTimer = null;
@@ -459,8 +445,8 @@
     parenKey.classList.add('holding');
     parenHoldTimer = setTimeout(() => {
       parenHoldTimer = null;
+      keyTick();
       pressKey(')');
-      if (navigator.vibrate) navigator.vibrate(20);
       parenLongFired = true;
     }, PAREN_HOLD_MS);
   });
@@ -628,13 +614,6 @@
   // Back closes an open history panel; a press with the panel already closed
   // backgrounds the app (minimizeApp) instead of leaving the panel dangling
   // when the activity is restored.
-  const nativeBridge = window.Capacitor;
-  const hasNativeBridge = !!nativeBridge &&
-    typeof nativeBridge.isNativePlatform === 'function' &&
-    nativeBridge.isNativePlatform() &&
-    typeof nativeBridge.nativeCallback === 'function' &&
-    typeof nativeBridge.nativePromise === 'function';
-
   function handleNativeBack() {
     if (historyPanel.classList.contains('open')) {
       closeContextMenu();
