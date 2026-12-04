@@ -12,14 +12,17 @@
 }
 @font-face {
   font-family: 'Space Grotesk';
-  src: url('assets/fonts/SpaceGrotesk-SemiBold.woff2') format('woff2');
-  font-weight: 600;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'Space Grotesk';
   src: url('assets/fonts/SpaceGrotesk-Bold.woff2') format('woff2');
   font-weight: 700;
+  font-display: swap;
+}
+/* Variable face used only by the keypad: one weight (350) gives every glyph
+   a stroke close to the back-arrow icon, while the display/UI keep the static
+   faces above. */
+@font-face {
+  font-family: 'Space Grotesk Keys';
+  src: url('assets/fonts/SpaceGrotesk-Variable.woff2') format('woff2');
+  font-weight: 300 700;
   font-display: swap;
 }
 
@@ -205,13 +208,18 @@ body{
 
 .key{
   border: none;
-  border-radius: 999px;
+  border-radius: 12px;
   color: var(--white);
-  font-family: inherit;
-  /* Glyph sizes are +50% vs. the previous layout; weights below are one
-     step lighter (400/500/600 instead of 500/600/700). */
-  font-weight: 400;
-  font-size: clamp(39px, 10.5vw, 57px);
+  font-family: 'Space Grotesk Keys', 'Space Grotesk', -apple-system, 'Segoe UI', sans-serif;
+  /* Every symbol on the pad — digits, operators, '=', '%', C — shares one
+     size and one weight. Weight 350 on the variable face gives ~3.6px
+     strokes at the largest size, matching the back-arrow icon; the 56px
+     cap keeps that match on wide screens instead of growing past it. */
+  font-weight: 350;
+  font-size: clamp(48px, 13.5vw, 56px);
+  line-height: 1;
+  min-width: 0;
+  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -227,25 +235,19 @@ body{
 .key-graphite{ background: var(--graphite); }
 .key-graphite:active{ background: var(--graphite-active); }
 
-.key-coffee{ background: var(--coffee); font-weight: 500; font-size: clamp(48px, 13.5vw, 69px); }
+.key-coffee{ background: var(--coffee); }
 .key-coffee:active{ background: var(--coffee-active); }
 
-.key-red{ background: var(--red); font-weight: 500; }
+.key-red{ background: var(--red); }
 .key-red:active{ background: var(--red-active); }
 
-.key-green{ background: var(--green); font-weight: 600; }
+.key-green{ background: var(--green); }
 .key-green:active{ background: var(--green-active); }
 
 /* Percent: a muted deep slate-blue that sits between the graphite digits
    and the green equals key without competing with the coffee operators. */
-.key-blue{ background: var(--slate-blue); font-weight: 500; font-size: clamp(48px, 13.5vw, 69px); }
+.key-blue{ background: var(--slate-blue); }
 .key-blue:active{ background: var(--slate-blue-active); }
-
-/* '=' is a regular 1x1 key in the bottom-right corner now. Its glyph keeps
-   the same +50% scale it had as the wide pill. */
-#keypad .key-eq{
-  font-size: clamp(48px, 12.9vw, 66px);
-}
 
 /* Merged brackets key: two symmetric SVG arcs; tap = '(', hold = ')'.
    touch-action:none so the browser never claims the 420ms hold gesture.

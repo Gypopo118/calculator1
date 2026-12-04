@@ -1,4 +1,4 @@
-const CACHE_NAME = 'calculator-cache-v14';
+const CACHE_NAME = 'calculator-cache-v15';
 const ASSETS = [
   './',
   './index.html',
@@ -7,8 +7,8 @@ const ASSETS = [
   './manifest.json',
   './assets/fonts/SpaceGrotesk-Regular.woff2',
   './assets/fonts/SpaceGrotesk-Medium.woff2',
-  './assets/fonts/SpaceGrotesk-SemiBold.woff2',
   './assets/fonts/SpaceGrotesk-Bold.woff2',
+  './assets/fonts/SpaceGrotesk-Variable.woff2',
   './icons/icon192.png',
   './icons/icon512.png',
   './icons/icon32.png',
