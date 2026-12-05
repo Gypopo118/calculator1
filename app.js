@@ -21,9 +21,6 @@
   const exprContent = document.getElementById('expr-content');
   const caret = document.getElementById('caret');
   const caretHandle = document.getElementById('caret-handle');
-  const loupe = document.getElementById('loupe');
-  const loupeBefore = document.getElementById('loupe-before');
-  const loupeAfter = document.getElementById('loupe-after');
   const previewLine = document.getElementById('preview-line');
   const keypad = document.getElementById('keypad');
 
@@ -50,8 +47,14 @@
   // ---------------- Rendering ----------------
   let charEls = [];
   let lastCaretTop = null;
-  let lastCaretLeft = null;
   let lastCaretHeight = 0;
+  // False until the user taps/drags the caret into the expression. In the
+  // default right-edge position the caret is just a blinking bar.
+  let caretUserPlaced = false;
+
+  function updateCaretHandle() {
+    caret.classList.toggle('has-handle', caretUserPlaced && expr.length > 0);
+  }
 
   function setExpr(newExpr, newCursor) {
     expr = newExpr;
@@ -62,7 +65,9 @@
   // Cursor-only movement: no text re-render, no font re-measure, no reflow.
   function moveCursor(newPos) {
     cursorPos = Math.max(0, Math.min(expr.length, newPos));
+    if (expr.length) caretUserPlaced = true;
     positionCaretForIndex(cursorPos);
+    updateCaretHandle();
   }
 
   function escapeChar(ch) {
@@ -99,11 +104,13 @@
   }
 
   function render() {
+    if (!expr.length) caretUserPlaced = false;
     exprContent.innerHTML = buildExprHTML(expr);
     charEls = Array.from(exprContent.querySelectorAll('.expr-ch'));
     updatePreview();
     fitFont();
     positionCaretForIndex(cursorPos);
+    updateCaretHandle();
   }
 
   function fitFont() {
@@ -171,7 +178,6 @@
     caret.style.left = x + 'px';
     caret.style.top = y + 'px';
     caret.style.setProperty('--caret-h', h + 'px');
-    lastCaretLeft = x;
     lastCaretTop = y;
     lastCaretHeight = h;
   }
@@ -267,7 +273,6 @@
     if (!chars.length) {
       cursorPos = expr.length ? cursorPos : 0;
       positionCaretForIndex(cursorPos);
-      if (fromDrag) updateLoupe();
       return;
     }
     const localX = x - wrapRect.left;
@@ -290,34 +295,9 @@
     cursorPos = Math.max(0, Math.min(expr.length, chosen.index));
     const caretTop = metrics.rect.top + line * metrics.lineHeight - wrapRect.top;
     setCaretPosition(chosen.x, caretTop, metrics.lineHeight);
-    if (fromDrag) updateLoupe();
-  }
-
-  function updateLoupe() {
-    if (!caretDragging) return;
-    const count = 3;
-    loupeBefore.textContent = expr.slice(Math.max(0, cursorPos - count), cursorPos);
-    loupeAfter.textContent = expr.slice(cursorPos, Math.min(expr.length, cursorPos + count));
-    loupe.classList.add('show');
-    const wrapRect = displayWrap.getBoundingClientRect();
-    const lw = loupe.offsetWidth;
-    const lh = loupe.offsetHeight;
-    let left = lastCaretLeft - lw / 2;
-    left = Math.max(8, Math.min(wrapRect.width - lw - 8, left));
-    // Prefer above the caret, but on short screens fall back to below the
-    // active line so the loupe never covers the line being edited.
-    const aboveTop = lastCaretTop - lh - 12;
-    const belowTop = lastCaretTop + lastCaretHeight + 12;
-    let top;
-    if (aboveTop >= 8) {
-      top = aboveTop;
-    } else if (belowTop + lh <= wrapRect.height - 8) {
-      top = belowTop;
-    } else {
-      top = Math.max(8, Math.min(wrapRect.height - lh - 8, aboveTop));
-    }
-    loupe.style.left = left + 'px';
-    loupe.style.top = top + 'px';
+    // Manual placement: from now on the drag ball is available.
+    caretUserPlaced = true;
+    updateCaretHandle();
   }
 
   function updatePreview() {
@@ -484,7 +464,7 @@
   }
 
   function pressKey(key) {
-    if (key === 'clear') { justEvaluated = false; setExpr('', 0); return; }
+    if (key === 'clear') { justEvaluated = false; caretUserPlaced = false; setExpr('', 0); return; }
     if (key === 'back') {
       justEvaluated = false;
       if (cursorPos > 0) setExpr(expr.slice(0, cursorPos - 1) + expr.slice(cursorPos), cursorPos - 1);
@@ -575,6 +555,7 @@
       const resultPretty = formatPretty(val);
       const resultPlain = formatPlain(val);
       addHistory(expr, resultPretty, resultPlain);
+      caretUserPlaced = false;
       setExpr(resultPlain, resultPlain.length);
       justEvaluated = true;
     } catch (e) {
@@ -740,7 +721,7 @@
 
   // Green ball handle: drag it to move the insertion point. Movement snaps
   // to character boundaries left/right and to the line under the finger
-  // up/down; the loupe above shows the surrounding digits.
+  // up/down. The ball is shown only after the caret was placed manually.
   caretHandle.addEventListener('pointerdown', (e) => {
     if (e.button !== undefined && e.button !== 0) return;
     e.preventDefault();
@@ -750,7 +731,6 @@
     caretDragPointer = e.pointerId;
     caret.classList.add('dragging');
     try { caretHandle.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-    updateLoupe();
   });
 
   caretHandle.addEventListener('pointermove', (e) => {
@@ -768,7 +748,6 @@
     caretDragging = false;
     caretDragPointer = null;
     caret.classList.remove('dragging');
-    loupe.classList.remove('show');
   }
   caretHandle.addEventListener('pointerup', endCaretDrag);
   caretHandle.addEventListener('pointercancel', endCaretDrag);
@@ -925,9 +904,11 @@
     const btn = e.target.closest('button[data-action]');
     if (!btn || !selectedHistoryItem) return;
     if (btn.dataset.action === 'op') {
+      caretUserPlaced = false;
       setExpr(selectedHistoryItem.expr, selectedHistoryItem.expr.length);
       justEvaluated = false;
     } else {
+      caretUserPlaced = false;
       setExpr(selectedHistoryItem.resultPlain, selectedHistoryItem.resultPlain.length);
       justEvaluated = true;
     }
@@ -1049,12 +1030,10 @@
   // ---------------- Init ----------------
   display.addEventListener('scroll', () => {
     positionCaretForIndex(cursorPos);
-    if (caretDragging) updateLoupe();
   }, { passive: true });
   window.addEventListener('resize', () => {
     fitFont();
     positionCaretForIndex(cursorPos);
-    if (caretDragging) updateLoupe();
   });
   if (document.fonts && document.fonts.ready) {
     document.fonts.ready.then(() => {

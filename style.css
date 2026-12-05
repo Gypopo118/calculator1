@@ -153,6 +153,7 @@ body{
   animation: blink 1s step-end infinite;
 }
 #caret-handle{
+  display: none;
   position: absolute;
   left: 0;
   top: calc(var(--caret-h) - 20px);
@@ -165,6 +166,9 @@ body{
   -webkit-tap-highlight-color: transparent;
   cursor: grab;
 }
+/* The drag ball appears only after the user places the caret manually.
+   In its default right-edge position the caret is just a blinking bar. */
+#caret.has-handle #caret-handle{ display: block; }
 #caret-handle::after{
   content: '';
   position: absolute;
@@ -181,48 +185,6 @@ body{
 #caret.dragging #caret-handle{ cursor: grabbing; }
 #caret.dragging #caret-handle::after{ width: 18px; height: 18px; }
 @keyframes blink{ 50%{ opacity: 0; } }
-
-/* Magnifier shown while the caret ball is dragged. It shows a zoomed
-   excerpt of the digits immediately around the insertion point. */
-#loupe{
-  position: absolute;
-  z-index: 6;
-  left: 0;
-  top: 0;
-  width: 280px;
-  padding: 12px 16px;
-  border-radius: 16px;
-  border: 1px solid var(--hairline);
-  background: rgba(22, 22, 24, 0.97);
-  box-shadow: 0 8px 28px rgba(0,0,0,0.55);
-  opacity: 0;
-  transform: translateY(6px) scale(0.96);
-  transform-origin: center bottom;
-  transition: opacity .12s ease, transform .12s ease;
-  pointer-events: none;
-  overflow: hidden;
-}
-#loupe.show{ opacity: 1; transform: translateY(0) scale(1); }
-#loupe-row{
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  white-space: nowrap;
-  font-family: 'Space Grotesk Keys', 'Space Grotesk', -apple-system, 'Segoe UI', sans-serif;
-  font-weight: 430;
-  font-size: 68px;
-  line-height: 1;
-  color: var(--white);
-  font-variant-numeric: tabular-nums;
-}
-#loupe-caret{
-  flex: 0 0 auto;
-  width: 3px;
-  height: 44px;
-  margin: 0 3px;
-  border-radius: 2px;
-  background: var(--green);
-}
 
 #preview-line{
   font-weight: 500;
