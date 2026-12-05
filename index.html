@@ -21,8 +21,19 @@
 
   <div id="display-wrap">
     <div id="display" role="textbox" aria-label="Экран вычислений">
-      <div id="expr-line"><span id="expr-before"></span><span id="caret"></span><span id="expr-after"></span></div>
+      <div id="expr-line"><span id="expr-content"></span></div>
       <div id="preview-line"></div>
+    </div>
+    <div id="caret" aria-hidden="true">
+      <span id="caret-bar"></span>
+      <span id="caret-handle" aria-hidden="true"></span>
+    </div>
+    <div id="loupe" aria-hidden="true">
+      <div id="loupe-row">
+        <span id="loupe-before"></span>
+        <span id="loupe-caret"></span>
+        <span id="loupe-after"></span>
+      </div>
     </div>
   </div>
 

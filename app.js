@@ -18,8 +18,12 @@
   const displayWrap = document.getElementById('display-wrap');
   const display = document.getElementById('display');
   const exprLine = document.getElementById('expr-line');
-  const exprBefore = document.getElementById('expr-before');
-  const exprAfter = document.getElementById('expr-after');
+  const exprContent = document.getElementById('expr-content');
+  const caret = document.getElementById('caret');
+  const caretHandle = document.getElementById('caret-handle');
+  const loupe = document.getElementById('loupe');
+  const loupeBefore = document.getElementById('loupe-before');
+  const loupeAfter = document.getElementById('loupe-after');
   const previewLine = document.getElementById('preview-line');
   const keypad = document.getElementById('keypad');
 
@@ -44,30 +48,62 @@
     typeof nativeBridge.nativePromise === 'function';
 
   // ---------------- Rendering ----------------
+  let charEls = [];
+  let lastCaretTop = null;
+  let lastCaretLeft = null;
+  let lastCaretHeight = 0;
+
   function setExpr(newExpr, newCursor) {
     expr = newExpr;
     cursorPos = Math.max(0, Math.min(newExpr.length, newCursor));
     render();
   }
 
-  // Numbers (integer + fraction, e.g. "66,99") must wrap as a whole:
-  // break opportunities go only AFTER operators/parens, never inside digits.
-  // A leading/unary minus stays glued to its number. The decimal comma is
-  // never a break point. Parentheses are wrapped in a span so they can be
-  // rendered as rounded SVG strokes (see .paren-glyph in style.css); the real
-  // character stays inside, keeping text offsets intact for caret placement.
-  function withBreaks(s) {
-    return s
-      .replace(/\(/g, '<span class="paren-glyph pg-open">(</span><wbr>')
-      .replace(/([0-9)%])([+×÷−])/g, '$1$2<wbr>')
-      .replace(/\)/g, '<span class="paren-glyph pg-close">)</span><wbr>');
+  // Cursor-only movement: no text re-render, no font re-measure, no reflow.
+  function moveCursor(newPos) {
+    cursorPos = Math.max(0, Math.min(expr.length, newPos));
+    positionCaretForIndex(cursorPos);
+  }
+
+  function escapeChar(ch) {
+    if (ch === '&') return '&amp;';
+    if (ch === '<') return '&lt;';
+    if (ch === '>') return '&gt;';
+    return ch;
+  }
+
+  // Every character gets its own inline span. This lets the caret overlay
+  // map taps/drags to an exact character boundary without splitting the text
+  // at the cursor (the old inline caret changed line wrapping whenever it
+  // moved, which made the digits jump between lines).
+  function buildExprHTML(s) {
+    let html = '';
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (ch === '(') {
+        html += '<span class="expr-ch paren-glyph pg-open" data-i="' + i + '">(</span>';
+      } else if (ch === ')') {
+        html += '<span class="expr-ch paren-glyph pg-close" data-i="' + i + '">)</span>';
+      } else {
+        html += '<span class="expr-ch" data-i="' + i + '">' + escapeChar(ch) + '</span>';
+      }
+      // Break only between tokens: after parentheses and after an operator
+      // that follows a number/percent/close-paren. Numbers stay intact.
+      if (ch === '(' || ch === ')' ||
+          ((ch === '+' || ch === '×' || ch === '÷' || ch === '−') &&
+           i > 0 && /[0-9)%]/.test(s[i - 1]))) {
+        html += '<wbr>';
+      }
+    }
+    return html;
   }
 
   function render() {
-    exprBefore.innerHTML = withBreaks(expr.slice(0, cursorPos));
-    exprAfter.innerHTML = withBreaks(expr.slice(cursorPos));
+    exprContent.innerHTML = buildExprHTML(expr);
+    charEls = Array.from(exprContent.querySelectorAll('.expr-ch'));
     updatePreview();
     fitFont();
+    positionCaretForIndex(cursorPos);
   }
 
   function fitFont() {
@@ -90,18 +126,198 @@
   }
 
   function hasSplitNumber() {
-    // Text runs are already split between tokens (<wbr> sits on element
-    // boundaries), so a run occupying >1 line box means it wrapped
-    // mid-number and the font must go one step smaller.
-    const walker = document.createTreeWalker(exprLine, NodeFilter.SHOW_TEXT);
-    let node;
-    while ((node = walker.nextNode())) {
-      if (!node.textContent) continue;
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      if (range.getClientRects().length > 1) return true;
+    // A number token is a run of digits/commas. It is split when its chars
+    // land on different visual lines. (A Range over the per-char spans would
+    // return several rects even on one line, so compare line indices instead.)
+    const metrics = getLineMetrics();
+    let runStart = -1;
+    for (let i = 0; i <= expr.length; i++) {
+      const isNum = i < expr.length && /[0-9,]/.test(expr[i]);
+      if (isNum) {
+        if (runStart < 0) runStart = i;
+        continue;
+      }
+      if (runStart >= 0) {
+        const start = runStart;
+        const end = i - 1;
+        runStart = -1;
+        let line = null;
+        for (let j = start; j <= end; j++) {
+          const el = charEls[j];
+          if (!el) continue;
+          const r = el.getBoundingClientRect();
+          const center = (r.top + r.bottom) / 2;
+          const li = Math.floor((center - metrics.rect.top) / metrics.lineHeight);
+          if (line === null) line = li;
+          else if (li !== line) return true;
+        }
+      }
     }
     return false;
+  }
+
+  // ---------------- Caret geometry ----------------
+  // The caret is an overlay positioned from character rects, never part of
+  // the text flow. Line bands come from the expression's line-height, so a
+  // tap lands on the visually tapped line rather than some previous line.
+  function getLineMetrics() {
+    const rect = exprLine.getBoundingClientRect();
+    const lineHeight = parseFloat(getComputedStyle(exprLine).lineHeight) || rect.height || 1;
+    const lineCount = Math.max(1, Math.round(rect.height / lineHeight));
+    return { rect, lineHeight, lineCount };
+  }
+
+  function setCaretPosition(x, y, h) {
+    caret.style.left = x + 'px';
+    caret.style.top = y + 'px';
+    caret.style.setProperty('--caret-h', h + 'px');
+    lastCaretLeft = x;
+    lastCaretTop = y;
+    lastCaretHeight = h;
+  }
+
+  function charBoundary(index, side) {
+    const el = side === 'before' ? charEls[index] : charEls[index - 1];
+    if (!el) return null;
+    const rects = el.getClientRects();
+    if (!rects.length) return null;
+    const r = side === 'before' ? rects[0] : rects[rects.length - 1];
+    const wrapRect = displayWrap.getBoundingClientRect();
+    const metrics = getLineMetrics();
+    const center = (r.top + r.bottom) / 2;
+    let line = Math.floor((center - metrics.rect.top) / metrics.lineHeight);
+    line = Math.max(0, Math.min(metrics.lineCount - 1, line));
+    const top = metrics.rect.top + line * metrics.lineHeight;
+    return {
+      x: (side === 'before' ? r.left : r.right) - wrapRect.left,
+      y: top - wrapRect.top,
+      h: metrics.lineHeight
+    };
+  }
+
+  function positionCaretForIndex(index) {
+    index = Math.max(0, Math.min(expr.length, index));
+    const metrics = getLineMetrics();
+    const wrapRect = displayWrap.getBoundingClientRect();
+    if (!expr.length || !charEls.length) {
+      // Empty input: the line is right-aligned, so the caret sits at its end.
+      setCaretPosition(
+        metrics.rect.right - wrapRect.left - 1,
+        metrics.rect.top - wrapRect.top,
+        metrics.lineHeight
+      );
+      return;
+    }
+    const before = index < expr.length ? charBoundary(index, 'before') : null;
+    const after = index > 0 ? charBoundary(index, 'after') : null;
+    let chosen = before || after;
+    if (before && after) {
+      // At a line break both positions are valid; stay close to the previous
+      // visual caret instead of jumping to the other line.
+      if (lastCaretTop === null ||
+          Math.abs(before.y - lastCaretTop) <= Math.abs(after.y - lastCaretTop)) {
+        chosen = before;
+      } else {
+        chosen = after;
+      }
+    }
+    if (!chosen) {
+      setCaretPosition(
+        metrics.rect.right - wrapRect.left - 1,
+        metrics.rect.top - wrapRect.top,
+        metrics.lineHeight
+      );
+      return;
+    }
+    setCaretPosition(chosen.x, chosen.y, chosen.h);
+  }
+
+  function getLineChars(lineIndex) {
+    const metrics = getLineMetrics();
+    const wrapRect = displayWrap.getBoundingClientRect();
+    const chars = [];
+    for (let i = 0; i < charEls.length; i++) {
+      const rects = charEls[i].getClientRects();
+      for (const r of rects) {
+        const center = (r.top + r.bottom) / 2;
+        let line = Math.floor((center - metrics.rect.top) / metrics.lineHeight);
+        line = Math.max(0, Math.min(metrics.lineCount - 1, line));
+        if (line !== lineIndex) continue;
+        chars.push({
+          i,
+          left: r.left - wrapRect.left,
+          right: r.right - wrapRect.left
+        });
+      }
+    }
+    chars.sort((a, b) => a.left - b.left);
+    return chars;
+  }
+
+  function placeCursorAt(x, y, fromDrag = false) {
+    const metrics = getLineMetrics();
+    const wrapRect = displayWrap.getBoundingClientRect();
+    // The preview line and the empty area above the expression are not
+    // editable; a tap there leaves the caret where it is.
+    if (!fromDrag && (y < metrics.rect.top - 4 || y > metrics.rect.bottom + 4)) return;
+    const localY = y - metrics.rect.top;
+    let line = Math.floor(localY / metrics.lineHeight);
+    line = Math.max(0, Math.min(metrics.lineCount - 1, line));
+    const chars = getLineChars(line);
+    if (!chars.length) {
+      cursorPos = expr.length ? cursorPos : 0;
+      positionCaretForIndex(cursorPos);
+      if (fromDrag) updateLoupe();
+      return;
+    }
+    const localX = x - wrapRect.left;
+    let chosen;
+    if (localX <= chars[0].left) {
+      chosen = { x: chars[0].left, index: chars[0].i };
+    } else if (localX >= chars[chars.length - 1].right) {
+      const last = chars[chars.length - 1];
+      chosen = { x: last.right, index: last.i + 1 };
+    } else {
+      let best = null;
+      for (const c of chars) {
+        const dl = Math.abs(localX - c.left);
+        if (!best || dl < best.d) best = { d: dl, x: c.left, index: c.i };
+        const dr = Math.abs(localX - c.right);
+        if (!best || dr < best.d) best = { d: dr, x: c.right, index: c.i + 1 };
+      }
+      chosen = best;
+    }
+    cursorPos = Math.max(0, Math.min(expr.length, chosen.index));
+    const caretTop = metrics.rect.top + line * metrics.lineHeight - wrapRect.top;
+    setCaretPosition(chosen.x, caretTop, metrics.lineHeight);
+    if (fromDrag) updateLoupe();
+  }
+
+  function updateLoupe() {
+    if (!caretDragging) return;
+    const count = 3;
+    loupeBefore.textContent = expr.slice(Math.max(0, cursorPos - count), cursorPos);
+    loupeAfter.textContent = expr.slice(cursorPos, Math.min(expr.length, cursorPos + count));
+    loupe.classList.add('show');
+    const wrapRect = displayWrap.getBoundingClientRect();
+    const lw = loupe.offsetWidth;
+    const lh = loupe.offsetHeight;
+    let left = lastCaretLeft - lw / 2;
+    left = Math.max(8, Math.min(wrapRect.width - lw - 8, left));
+    // Prefer above the caret, but on short screens fall back to below the
+    // active line so the loupe never covers the line being edited.
+    const aboveTop = lastCaretTop - lh - 12;
+    const belowTop = lastCaretTop + lastCaretHeight + 12;
+    let top;
+    if (aboveTop >= 8) {
+      top = aboveTop;
+    } else if (belowTop + lh <= wrapRect.height - 8) {
+      top = belowTop;
+    } else {
+      top = Math.max(8, Math.min(wrapRect.height - lh - 8, aboveTop));
+    }
+    loupe.style.left = left + 'px';
+    loupe.style.top = top + 'px';
   }
 
   function updatePreview() {
@@ -474,34 +690,99 @@
     e.preventDefault();
   });
 
-  // ---------------- Cursor placement by tap ----------------
+  // ---------------- Cursor placement and dragging ----------------
+  let caretDragging = false;
+  let caretDragPointer = null;
+  let displayTap = null;
+  let displayClickGuardUntil = 0;
+  const DISPLAY_TAP_SLOP_SQ = 14 * 14;
+
+  // Taps are resolved on pointerup with a small slop, so a click swallowed
+  // by a tiny finger movement cannot lose the placement. The synthetic click
+  // that follows is ignored.
+  display.addEventListener('pointerdown', (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    if (caretDragging || displayTap !== null) return;
+    displayClickGuardUntil = performance.now() + 1000;
+    displayTap = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+  });
+
+  display.addEventListener('pointermove', (e) => {
+    if (!displayTap || e.pointerId !== displayTap.id) return;
+    const dx = e.clientX - displayTap.x;
+    const dy = e.clientY - displayTap.y;
+    if (dx * dx + dy * dy > DISPLAY_TAP_SLOP_SQ) displayTap.moved = true;
+  });
+
+  function endDisplayTap(e) {
+    if (!displayTap || e.pointerId !== displayTap.id) return;
+    const tap = displayTap;
+    displayTap = null;
+    displayClickGuardUntil = performance.now() + 1000;
+    if (tap.moved || caretDragging) return;
+    if (historyPanel.classList.contains('open')) return;
+    placeCursorAt(tap.x, tap.y);
+  }
+  display.addEventListener('pointerup', endDisplayTap);
+  display.addEventListener('pointercancel', () => { displayTap = null; });
+  window.addEventListener('pointerup', (e) => {
+    if (displayTap && e.pointerId === displayTap.id) displayTap = null;
+  });
+  window.addEventListener('pointercancel', () => { displayTap = null; });
+
+  // Click fallback for keyboard/assistive activation (and browsers without
+  // PointerEvent); pointer-generated clicks were handled above.
   display.addEventListener('click', (e) => {
     if (historyPanel.classList.contains('open')) return;
+    if (e.detail > 0 && performance.now() < displayClickGuardUntil) return;
     placeCursorAt(e.clientX, e.clientY);
   });
 
-  function placeCursorAt(x, y) {
-    let node = null, offset = 0;
-    if (document.caretRangeFromPoint) {
-      const range = document.caretRangeFromPoint(x, y);
-      if (!range) return;
-      node = range.startContainer;
-      offset = range.startOffset;
-    } else if (document.caretPositionFromPoint) {
-      const pos = document.caretPositionFromPoint(x, y);
-      if (!pos) return;
-      node = pos.offsetNode;
-      offset = pos.offset;
-    } else {
-      return;
-    }
-    let newPos = null;
-    if (exprBefore.contains(node)) newPos = offset;
-    else if (exprAfter.contains(node)) newPos = exprBefore.textContent.length + offset;
-    else return;
-    cursorPos = Math.max(0, Math.min(expr.length, newPos));
-    render();
+  // Green ball handle: drag it to move the insertion point. Movement snaps
+  // to character boundaries left/right and to the line under the finger
+  // up/down; the loupe above shows the surrounding digits.
+  caretHandle.addEventListener('pointerdown', (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (caretDragPointer !== null) return;
+    caretDragging = true;
+    caretDragPointer = e.pointerId;
+    caret.classList.add('dragging');
+    try { caretHandle.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    updateLoupe();
+  });
+
+  caretHandle.addEventListener('pointermove', (e) => {
+    if (!caretDragging || e.pointerId !== caretDragPointer) return;
+    e.preventDefault();
+    // The ball sits on the line's bottom edge. Shift the sample point up by
+    // half a line so a horizontal drag stays on the same line; moving the
+    // ball onto a neighbouring line still switches lines naturally.
+    const lineHeight = lastCaretHeight || getLineMetrics().lineHeight;
+    placeCursorAt(e.clientX, e.clientY - lineHeight / 2, true);
+  });
+
+  function endCaretDrag(e) {
+    if (!caretDragging || e.pointerId !== caretDragPointer) return;
+    caretDragging = false;
+    caretDragPointer = null;
+    caret.classList.remove('dragging');
+    loupe.classList.remove('show');
   }
+  caretHandle.addEventListener('pointerup', endCaretDrag);
+  caretHandle.addEventListener('pointercancel', endCaretDrag);
+  caretHandle.addEventListener('lostpointercapture', endCaretDrag);
+  window.addEventListener('pointerup', (e) => {
+    if (caretDragging && e.pointerId === caretDragPointer) endCaretDrag(e);
+  });
+  window.addEventListener('pointercancel', (e) => {
+    if (caretDragging && e.pointerId === caretDragPointer) endCaretDrag(e);
+  });
+  // Keep caret drags away from the display's pull-to-open-history gesture.
+  caretHandle.addEventListener('touchstart', (e) => { e.stopPropagation(); }, { passive: false });
+  caretHandle.addEventListener('touchmove', (e) => { e.stopPropagation(); }, { passive: false });
+  caretHandle.addEventListener('click', (e) => { e.stopPropagation(); });
 
   // ---------------- History storage ----------------
   function loadHistory() {
@@ -658,6 +939,7 @@
   let touchStartY = null, touchStartX = null, pulling = false, pullDist = 0;
 
   displayWrap.addEventListener('touchstart', (e) => {
+    if (caretDragging) return;
     if (e.touches.length !== 1 || historyPanel.classList.contains('open')) return;
     touchStartY = e.touches[0].clientY;
     touchStartX = e.touches[0].clientX;
@@ -665,6 +947,7 @@
   }, { passive: true });
 
   displayWrap.addEventListener('touchmove', (e) => {
+    if (caretDragging) return;
     if (touchStartY === null) return;
     const dy = e.touches[0].clientY - touchStartY;
     const dx = e.touches[0].clientX - touchStartX;
@@ -759,11 +1042,25 @@
     else if (e.key === 'Enter' || e.key === '=') pressKey('=');
     else if (e.key === 'Backspace') pressKey('back');
     else if (e.key === 'Escape') pressKey('clear');
-    else if (e.key === 'ArrowLeft') setExpr(expr, cursorPos - 1);
-    else if (e.key === 'ArrowRight') setExpr(expr, cursorPos + 1);
+    else if (e.key === 'ArrowLeft') moveCursor(cursorPos - 1);
+    else if (e.key === 'ArrowRight') moveCursor(cursorPos + 1);
   });
 
   // ---------------- Init ----------------
-  window.addEventListener('resize', fitFont);
+  display.addEventListener('scroll', () => {
+    positionCaretForIndex(cursorPos);
+    if (caretDragging) updateLoupe();
+  }, { passive: true });
+  window.addEventListener('resize', () => {
+    fitFont();
+    positionCaretForIndex(cursorPos);
+    if (caretDragging) updateLoupe();
+  });
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => {
+      fitFont();
+      positionCaretForIndex(cursorPos);
+    });
+  }
   render();
 })();
